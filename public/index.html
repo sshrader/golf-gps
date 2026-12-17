@@ -29,6 +29,7 @@ button.on{background:#facc15}
   <div id="dist">--</div><div id="msg"></div>
   <button id="prev">&#9664;</button><select id="hole"></select><button id="next">&#9654;</button>
   <button id="mark">Mark green</button><button id="gps">Use my GPS</button>
+  <button id="csave">Save to cloud</button><button id="cload">Load from cloud</button>
   <button id="exp">Export</button><button id="imp">Import</button>
 </div>
 <script>
@@ -135,6 +136,26 @@ $('imp').onclick = () => {
     data = d; save(); loadCourse();
   } catch { say('That backup text is not valid.'); }
 };
+async function cloud(method) {
+  let code = '';
+  try { code = localStorage.getItem(KEY + '-code') || ''; } catch {}
+  code = code || prompt('Sync code') || '';
+  if (!code) return;
+  say('Contacting server...');
+  try {
+    const r = await fetch('/api/data', { method, headers: { 'x-sync-code': encodeURIComponent(code) },
+      body: method === 'PUT' ? JSON.stringify(data) : undefined });
+    const out = await r.json();
+    if (r.status === 401) { try { localStorage.removeItem(KEY + '-code'); } catch {} }
+    if (!r.ok) return say(out.error);
+    try { localStorage.setItem(KEY + '-code', code); } catch {}
+    if (method === 'PUT') return say('Saved to cloud.');
+    data = out.data; save(); setMarking(false); loadCourse();
+    say('Loaded the copy saved ' + new Date(out.saved_at).toLocaleString());
+  } catch { say('Could not reach the server.'); }
+}
+$('csave').onclick = () => { if (confirm('Replace the cloud copy with the greens on this device?')) cloud('PUT'); };
+$('cload').onclick = () => { if (confirm('Replace the greens on this device with the cloud copy?')) cloud('GET'); };
 loadCourse();
 </script>
 </body>
