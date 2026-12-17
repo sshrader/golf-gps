@@ -8,6 +8,11 @@ Deploy: in Railway, New Project > Deploy from GitHub repo, then generate a domai
 
 Greens are saved in each browser. Use Export / Import to move them between devices.
 
+## Players and admin
+
+- `/` is for players: pick a published course and use GPS. No login.
+- `/admin` is for setting up courses. Publishing needs `SYNC_CODE`.
+
 ## Cloud storage
 
 In Railway, add a PostgreSQL database, then set these variables on the app service:

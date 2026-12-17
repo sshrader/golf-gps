@@ -26,32 +26,37 @@ button.on{background:#facc15}
 .row small{display:block;font-size:13px;color:#555}
 #home .actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin-top:20px}
 #title{align-self:center;font-weight:700}
+body.player .admin{display:none}
+#published h2{font-size:18px;text-align:center}
 </style>
 </head>
 <body>
 <div class="bar">
   <button id="back">&#8249; Courses</button><span id="title"></span>
-  <input id="q" placeholder="Find course or town" size="18"><button id="find">Search</button>
+  <input class="admin" id="q" placeholder="Find course or town" size="18"><button class="admin" id="find">Search</button>
 </div>
 <div id="home">
   <h1>Courses</h1>
   <div id="list"></div>
-  <div class="actions"><button id="add">+ New course</button><button id="hsave">Save to cloud</button><button id="hload">Load from cloud</button></div>
+  <div id="published" class="admin"></div>
+  <div class="actions admin"><button id="add">+ New course</button><button id="hsave">Save to cloud</button><button id="hload">Load from cloud</button></div>
   <div id="hmsg" style="text-align:center"></div>
 </div>
 <div id="map"></div>
 <div class="bar">
   <div id="dist">--</div><div id="msg"></div>
   <button id="prev">&#9664;</button><select id="hole"></select><button id="next">&#9654;</button>
-  <button id="mark">Mark green</button><button id="gps">Use my GPS</button>
-  <button id="csave">Save to cloud</button><button id="cload">Load from cloud</button>
-  <button id="exp">Export</button><button id="imp">Import</button>
+  <button class="admin" id="mark">Mark green</button><button id="gps">Use my GPS</button>
+  <button class="admin" id="csave">Save to cloud</button><button class="admin" id="cload">Load from cloud</button>
+  <button class="admin" id="exp">Export</button><button class="admin" id="imp">Import</button>
 </div>
 <script>
 const $ = id => document.getElementById(id), KEY = 'golfgps';
+const ADMIN = location.pathname.replace(/\/$/, '') === '/admin';
+document.body.classList.toggle('player', !ADMIN);
 let data = { current: 'My course', courses: { 'My course': { greens: {}, view: [41.88, -87.63, 12] } } };
-try { data = JSON.parse(localStorage.getItem(KEY)) || data; } catch {}
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch {} };
+if (ADMIN) try { data = JSON.parse(localStorage.getItem(KEY)) || data; } catch {}
+const save = () => { if (ADMIN) try { localStorage.setItem(KEY, JSON.stringify(data)); } catch {} };
 const course = () => data.courses[data.current];
 const hole = () => +$('hole').value;
 const say = t => $('msg').textContent = $('hmsg').textContent = t;
@@ -76,11 +81,12 @@ function showHole(pan) {
   flag = null;
   const g = course().greens[hole()];
   if (g) {
-    flag = L.marker(g, { draggable: true, icon: icon('flag', hole()) }).addTo(map);
+    flag = L.marker(g, { draggable: ADMIN, icon: icon('flag', hole()) }).addTo(map);
     flag.on('drag', () => { course().greens[hole()] = flag.getLatLng(); save(); update(); });
     if (pan) map.panTo(g);
   }
-  say(g ? 'Drag the blue pin to test. Drag the flag to fix it.' : 'No green yet: tap "Mark green", then tap the green.');
+  say(!ADMIN ? (g ? 'Tap "Use my GPS" on the course.' : 'This green has not been set up yet.')
+    : g ? 'Drag the blue pin to test. Drag the flag to fix it.' : 'No green yet: tap "Mark green", then tap the green.');
   update();
 }
 function loadCourse() {
@@ -122,10 +128,13 @@ function showHome() {
     ren.textContent = 'Rename'; ren.onclick = () => rename(name);
     const del = document.createElement('button');
     del.textContent = 'Delete'; del.onclick = () => remove(name);
-    row.append(go, ren, del); row.style.marginBottom = '8px';
+    const pub = document.createElement('button');
+    pub.textContent = 'Publish'; pub.onclick = () => publish(name);
+    row.append(go, pub, ren, del); row.style.marginBottom = '8px';
     return row;
   }));
   $('home').hidden = false;
+  showPublished();
 }
 function rename(old) {
   const n = (prompt('New name', old) || '').trim();
@@ -209,8 +218,85 @@ async function cloud(method) {
 }
 $('hsave').onclick = $('csave').onclick = () => { if (confirm('Replace the cloud copy with the greens on this device?')) cloud('PUT'); };
 $('hload').onclick = $('cload').onclick = () => { if (confirm('Replace the greens on this device with the cloud copy?')) cloud('GET'); };
+// Published courses: players read them, the admin publishes them.
+const button = (text, onclick) => {
+  const b = document.createElement('button');
+  b.textContent = text; b.onclick = onclick;
+  return b;
+};
+async function change(method, body) {
+  let code = '';
+  try { code = localStorage.getItem(KEY + '-code') || ''; } catch {}
+  code = code || prompt('Admin passphrase') || '';
+  if (!code) return false;
+  try {
+    const r = await fetch('/api/courses', { method, headers: { 'x-sync-code': encodeURIComponent(code) }, body: JSON.stringify(body) });
+    const out = await r.json();
+    if (r.status === 401) { try { localStorage.removeItem(KEY + '-code'); } catch {} }
+    if (!r.ok) { say(out.error); return false; }
+    try { localStorage.setItem(KEY + '-code', code); } catch {}
+    return true;
+  } catch { say('Could not reach the server.'); return false; }
+}
+async function publish(name) {
+  const c = data.courses[name];
+  if (!Object.keys(c.greens).length) return say('Mark at least one green before publishing.');
+  if (!confirm('Publish "' + name + '" so all players can see it?')) return;
+  c.id ||= Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  save();
+  if (await change('PUT', { id: c.id, name, greens: c.greens, view: c.view })) {
+    say('Published "' + name + '".'); showPublished();
+  }
+}
+async function fetchPublished() {
+  const r = await fetch('/api/courses');
+  if (!r.ok) throw new Error();
+  return r.json();
+}
+async function showPublished() {
+  if (!ADMIN) return;
+  let list;
+  try { list = await fetchPublished(); } catch { return $('published').replaceChildren(); }
+  const head = document.createElement('h2');
+  head.textContent = list.length ? 'Live for players' : 'Nothing published yet';
+  $('published').replaceChildren(head, ...list.map(c => {
+    const row = document.createElement('div');
+    row.className = 'row'; row.style.marginBottom = '8px';
+    row.append(button(c.name, null), button('Unpublish', async () => {
+      if (!confirm('Remove "' + c.name + '" for all players?')) return;
+      if (await change('DELETE', { id: c.id })) { say('Removed "' + c.name + '".'); showPublished(); }
+    }));
+    return row;
+  }));
+}
+async function showPlayerHome() {
+  if (watch !== null) stopGps();
+  $('home').hidden = false;
+  say('Loading courses...');
+  let list, offline = false;
+  try {
+    list = await fetchPublished();
+    try { localStorage.setItem(KEY + '-published', JSON.stringify(list)); } catch {}
+  } catch {
+    offline = true;
+    try { list = JSON.parse(localStorage.getItem(KEY + '-published')); } catch {}
+  }
+  list ||= [];
+  $('hmsg').textContent = !list.length ? (offline ? 'Could not load courses. Try again.' : 'No courses published yet.')
+    : offline ? 'No connection. Showing the last saved courses.' : '';
+  $('list').replaceChildren(...list.map(c => {
+    const row = document.createElement('div');
+    row.className = 'row'; row.style.marginBottom = '8px';
+    row.append(button(c.name, () => {
+      data = { current: c.name, courses: { [c.name]: c } };
+      $('hole').value = 1; $('home').hidden = true; loadCourse();
+    }));
+    return row;
+  }));
+}
 loadCourse();
-showHome();
+if (ADMIN) showHome();
+else { $('back').onclick = showPlayerHome; showPlayerHome(); }
 </script>
 </body>
 </html>
