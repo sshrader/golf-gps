@@ -17,7 +17,9 @@ const point = p => Number.isFinite(p?.lat) && Number.isFinite(p?.lng);
 const validCourse = c => /^[\w-]{1,40}$/.test(c?.id) && typeof c.name === 'string' && c.name && c.name.length <= 80 &&
   Array.isArray(c.view) && c.view.length === 3 && c.view.every(Number.isFinite) &&
   Object.entries(c.greens || {}).length > 0 &&
-  Object.entries(c.greens).every(([h, p]) => /^([1-9]|1[0-8])$/.test(h) && point(p));
+  Object.entries(c.greens).every(([h, p]) => /^([1-9]|1[0-8])$/.test(h) && point(p)) &&
+  Object.entries(c.paths || {}).every(([h, pts]) => /^([1-9]|1[0-8])$/.test(h) &&
+    Array.isArray(pts) && pts.length <= 30 && pts.every(point));
 
 const hash = s => crypto.createHash('sha256').update(s).digest();
 const send = (res, status, body) => {
@@ -70,7 +72,7 @@ async function courses(req, res) {
     if (!validCourse(c)) return send(res, 400, { error: 'Mark at least one green before publishing.' });
     await pool.query('DELETE FROM published WHERE name = $1 AND id <> $2', [c.name, c.id]);
     await pool.query('INSERT INTO published (id, name, data) VALUES ($1, $2, $3) ON CONFLICT (id) DO UPDATE SET name = $2, data = $3',
-      [c.id, c.name, { greens: c.greens, view: c.view }]);
+      [c.id, c.name, { greens: c.greens, view: c.view, paths: c.paths || {} }]);
     return send(res, 200, { ok: true });
   }
   if (req.method === 'DELETE') {

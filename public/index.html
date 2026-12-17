@@ -71,6 +71,7 @@ button.on{outline:3px solid #fff}
 #clubs input[type=number]{width:90px;min-height:40px}
 #clubs input[type=checkbox]{width:24px;min-height:24px}
 #clubs .actions{display:flex;gap:8px;justify-content:center;margin-top:16px}
+#map.placing .leaflet-marker-icon{pointer-events:none!important}
 </style>
 </head>
 <body>
@@ -80,6 +81,7 @@ button.on{outline:3px solid #fff}
 </div>
 <div id="home">
   <h1>Courses</h1>
+  <div style="text-align:center"><button id="mode"></button></div>
   <div id="list"></div>
   <div id="published" class="admin"></div>
   <div class="actions admin"><button id="add">+ New course</button><button id="hsave">Save to cloud</button><button id="hload">Load from cloud</button></div>
@@ -96,7 +98,7 @@ button.on{outline:3px solid #fff}
 <div class="bar">
   <div id="dist">--</div><div id="club"></div><div id="warn" hidden></div><div id="msg"></div>
   <button id="prev">&#9664;</button><select id="hole"></select><button id="next">&#9654;</button>
-  <button class="admin" id="mark">Mark green</button><button id="gps">Use my GPS</button><button id="myclubs">My clubs</button>
+  <button class="admin" id="mark">Mark green</button><button class="admin" id="draw">Draw hole</button><button class="admin" id="undo" hidden>Undo</button><button id="gps">Use my GPS</button><button id="myclubs">My clubs</button>
   <button class="admin" id="csave">Save to cloud</button><button class="admin" id="cload">Load from cloud</button>
   <button class="admin" id="exp">Export</button><button class="admin" id="imp">Import</button>
 </div>
@@ -154,6 +156,98 @@ $('cdone').onclick = () => {
   try { localStorage.setItem(KEY + '-clubs', JSON.stringify(bag)); } catch {}
   $('clubs').hidden = true; update();
 };
+// Shot planner: aim along the fairway path the admin drew (tee first, then bends; the green ends it).
+let planner = false, drawing = false, fresh = false, plan;
+try { planner = localStorage.getItem(KEY + '-planner') === 'on'; } catch {}
+const YD = 1.09361;
+const between = (a, b) => map.distance(a, b) * YD;
+const lerp = (a, b, t) => L.latLng(a.lat + (b.lat - a.lat) * t, a.lng + (b.lng - a.lng) * t);
+
+// The part of the path still ahead of the player, starting at the closest point on it.
+function ahead(p, path) {
+  const k = Math.cos(p.lat * Math.PI / 180);
+  let best;
+  for (let i = 0; i < path.length - 1; i++) {
+    const a = path[i], b = path[i + 1];
+    const dx = (b.lng - a.lng) * k, dy = b.lat - a.lat;
+    const t = Math.max(0, Math.min(1, (((p.lng - a.lng) * k) * dx + (p.lat - a.lat) * dy) / (dx * dx + dy * dy || 1)));
+    const q = lerp(a, b, t), d = between(p, q);
+    if (!best || d < best.d) best = { d, i, q };
+  }
+  return { off: best.d, rest: [best.q, ...path.slice(best.i + 1)] };
+}
+// First point along the path that is the given straight-line distance from the player.
+function pointAt(p, rest, yards) {
+  for (let i = 1; i < rest.length; i++) {
+    if (between(p, rest[i]) < yards) continue;
+    let lo = 0, hi = 1;
+    for (let n = 0; n < 25; n++) {
+      const mid = (lo + hi) / 2;
+      if (between(p, lerp(rest[i - 1], rest[i], mid)) < yards) lo = mid; else hi = mid;
+    }
+    return lerp(rest[i - 1], rest[i], hi);
+  }
+  return L.latLng(rest.at(-1));
+}
+function planShot(p, pts, green) {
+  const path = [...pts, green].map(x => L.latLng(x));
+  const clubs = CLUBS.map(([name]) => [name, +bag.yards[name]]).filter(c => c[1] > 0).sort((a, b) => b[1] - a[1]);
+  const fairway = clubs.filter(c => c[0] !== 'Driver');
+  if (!fairway.length) return { text: 'Add your clubs under "My clubs".' };
+  const { off, rest } = ahead(p, path);
+  if (off > 150) return { text: 'You are too far from this hole to plan a shot.' };
+  const straight = between(p, path.at(-1));
+  let along = between(p, rest[0]);
+  for (let i = 1; i < rest.length; i++) along += between(rest[i - 1], rest[i]);
+  const dogleg = along > straight * 1.1 + 10;
+  if (!dogleg && straight <= fairway[0][1] + 10) {
+    const club = suggest(Math.round(straight)).replace('Try: ', '');
+    return { text: 'Go for the green: ' + club };
+  }
+  const onTee = between(p, path[0]) < 25;
+  const usable = onTee ? clubs : fairway;
+  // Longest club, unless it leaves an awkward half shot: then leave about 100 yd.
+  let club = usable[0];
+  if (!dogleg && straight - club[1] < 80) {
+    club = usable.find(c => c[1] <= straight - 90) || usable.at(-1);
+  }
+  // On a dogleg, don't hit past the corner.
+  if (dogleg && rest.length > 2) {
+    const corner = between(p, rest[1]);
+    if (corner > 60 && corner < club[1]) club = usable.find(c => c[1] <= corner + 10) || usable.at(-1);
+  }
+  const target = pointAt(p, rest, club[1]);
+  return { target, text: 'Hit ' + club[0] + ', about ' + Math.round(between(p, target)) + ' yd. That leaves ' +
+    Math.round(between(target, path.at(-1))) + '.' };
+}
+const fairwayLine = L.polyline([], { color: '#fff', weight: 2, dashArray: '6 6', interactive: false });
+const aimLine = L.polyline([], { color: '#38bdf8', weight: 3, interactive: false });
+const aim = L.circleMarker([0, 0], { radius: 11, color: '#38bdf8', weight: 3, fillOpacity: .25, interactive: false });
+function showPlan() {
+  const pts = course().paths?.[hole()] || [], green = course().greens[hole()];
+  fairwayLine.remove(); aimLine.remove(); aim.remove(); line.setStyle({ opacity: 1 });
+  if (drawing || planner) fairwayLine.setLatLngs(green && !drawing ? [...pts, green] : pts).addTo(map);
+  if (!planner || drawing) return;
+  if (!green || !pts.length) { $('club').textContent = 'No shot plan for this hole yet.'; return; }
+  if (!Number.isFinite(parseInt($('dist').textContent, 10))) return;
+  plan = planShot(player.getLatLng(), pts, green);
+  $('club').textContent = plan.text;
+  if (plan.target) {
+    line.setStyle({ opacity: .35 });
+    aimLine.setLatLngs([player.getLatLng(), plan.target]).addTo(map);
+    aim.setLatLng(plan.target).addTo(map);
+  }
+}
+function showMode() {
+  $('mode').textContent = planner ? 'Shot planner: On' : 'Shot planner: Off (distance only)';
+  $('mode').classList.toggle('on', planner);
+}
+$('mode').onclick = () => {
+  planner = !planner;
+  try { localStorage.setItem(KEY + '-planner', planner ? 'on' : 'off'); } catch {}
+  showMode();
+};
+showMode();
 const say = t => $('msg').textContent = $('hmsg').textContent = t;
 
 const map = L.map('map');
@@ -179,6 +273,7 @@ function update() {
   drawDistance();
   checkAccuracy();
   showClub();
+  showPlan();
 }
 function drawDistance() {
   const g = course().greens[hole()];
@@ -196,6 +291,11 @@ function showHole(pan) {
     flag.on('drag', () => { course().greens[hole()] = flag.getLatLng(); save(); update(); });
     if (pan) map.panTo(g);
   }
+  const tee = course().paths?.[hole()]?.[0];
+  if (pan && tee && watch === null) {
+    player.setLatLng(tee);
+    map.fitBounds(L.latLngBounds(course().paths[hole()].concat(g || [])), { padding: [30, 30], maxZoom: 18, animate: false });
+  }
   say(!ADMIN ? (g ? 'Tap "Use my GPS" on the course.' : 'This green has not been set up yet.')
     : g ? 'Drag the blue pin to test. Drag the flag to fix it.' : 'No green yet: tap "Mark green", then tap the green.');
   update();
@@ -208,28 +308,53 @@ function loadCourse() {
   player.addTo(map);
   showHole(true);
 }
-function setMarking(v) { marking = v; $('mark').classList.toggle('on', v); }
+const placing = () => $('map').classList.toggle('placing', marking || drawing); // taps go through the pins
+function setMarking(v) { marking = v; $('mark').classList.toggle('on', v); if (v) setDrawing(false); placing(); }
+function setDrawing(v) {
+  drawing = v;
+  $('draw').classList.toggle('on', v); $('draw').textContent = v ? 'Done' : 'Draw hole';
+  $('undo').hidden = !v;
+  if (v) setMarking(false);
+  placing();
+}
 
 for (let i = 1; i <= 18; i++) $('hole').add(new Option('Hole ' + i, i));
 player.on('drag', update);
 map.on('click', e => {
+  if (drawing) {
+    const paths = course().paths ||= {};
+    if (fresh) { paths[hole()] = []; fresh = false; }
+    if (paths[hole()].length < 30) paths[hole()].push({ lat: e.latlng.lat, lng: e.latlng.lng });
+    save(); update(); return;
+  }
   if (!marking) { if (watch === null) { player.setLatLng(e.latlng); update(); } return; }
   course().greens[hole()] = e.latlng;
   setMarking(false); save(); showHole(false);
 });
 map.on('moveend', () => { const c = map.getCenter(); course().view = [c.lat, c.lng, map.getZoom()]; save(); });
 $('mark').onclick = () => { setMarking(!marking); if (marking) say('Tap the center of the green for hole ' + hole()); };
-$('hole').onchange = () => { setMarking(false); showHole(true); };
+$('hole').onchange = () => { setMarking(false); setDrawing(false); showHole(true); };
+$('draw').onclick = () => {
+  setDrawing(!drawing);
+  if (drawing) { fresh = true; say('Tap the tee, then points along the fairway to the green. Then tap "Done".'); }
+  else showHole(false);
+  update();
+};
+$('undo').onclick = () => {
+  const pts = course().paths?.[hole()];
+  if (!pts || fresh) return;
+  pts.pop(); save(); update();
+};
 const step = d => { $('hole').value = (hole() - 1 + d + 18) % 18 + 1; $('hole').onchange(); };
 $('prev').onclick = () => step(-1);
 $('next').onclick = () => step(1);
 function openCourse(name) {
   data.current = name; save();
-  $('hole').value = 1; setMarking(false); $('home').hidden = true; loadCourse();
+  $('hole').value = 1; setMarking(false); setDrawing(false); $('home').hidden = true; loadCourse();
 }
 function showHome() {
   if (watch !== null) stopGps();
-  setMarking(false); $('hmsg').textContent = '';
+  setMarking(false); setDrawing(false); $('hmsg').textContent = '';
   $('list').replaceChildren(...Object.keys(data.courses).map(name => {
     const row = document.createElement('div'), go = document.createElement('button'),
       info = document.createElement('small'), ren = document.createElement('button');
@@ -356,7 +481,7 @@ async function publish(name) {
   if (!confirm('Publish "' + name + '" so all players can see it?')) return;
   c.id ||= Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   save();
-  if (await change('PUT', { id: c.id, name, greens: c.greens, view: c.view })) {
+  if (await change('PUT', { id: c.id, name, greens: c.greens, view: c.view, paths: c.paths })) {
     say('Published "' + name + '".'); showPublished();
   }
 }
