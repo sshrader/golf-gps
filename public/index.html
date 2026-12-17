@@ -17,12 +17,27 @@ button.on{background:#facc15}
 #msg{width:100%;text-align:center;font-size:13px}
 .pin{width:18px;height:18px;border-radius:50%;border:3px solid #fff;background:#2563eb;box-shadow:0 0 4px #000}
 .flag{width:20px;height:20px;border-radius:50%;background:#dc2626;color:#fff;font:700 13px/20px system-ui;text-align:center;border:2px solid #fff}
+#home{position:fixed;inset:0;z-index:2000;background:#14532d;color:#fff;overflow:auto;padding:max(16px,env(safe-area-inset-top)) 16px 24px}
+#home[hidden]{display:none}
+#home>*{max-width:480px;margin:0 auto 10px}
+#home h1{font-size:28px;text-align:center}
+.row{display:flex;gap:6px}
+.row button:first-child{flex:1;text-align:left;padding:14px;font-size:18px}
+.row small{display:block;font-size:13px;color:#555}
+#home .actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin-top:20px}
+#title{align-self:center;font-weight:700}
 </style>
 </head>
 <body>
 <div class="bar">
-  <select id="course"></select><button id="add">New course</button>
+  <button id="back">&#8249; Courses</button><span id="title"></span>
   <input id="q" placeholder="Find course or town" size="18"><button id="find">Search</button>
+</div>
+<div id="home">
+  <h1>Courses</h1>
+  <div id="list"></div>
+  <div class="actions"><button id="add">+ New course</button><button id="hload">Load from cloud</button></div>
+  <div id="hmsg" style="text-align:center"></div>
 </div>
 <div id="map"></div>
 <div class="bar">
@@ -39,7 +54,7 @@ try { data = JSON.parse(localStorage.getItem(KEY)) || data; } catch {}
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch {} };
 const course = () => data.courses[data.current];
 const hole = () => +$('hole').value;
-const say = t => $('msg').textContent = t;
+const say = t => $('msg').textContent = $('hmsg').textContent = t;
 
 const map = L.map('map');
 L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
@@ -69,8 +84,7 @@ function showHole(pan) {
   update();
 }
 function loadCourse() {
-  $('course').replaceChildren(...Object.keys(data.courses).map(n => new Option(n, n)));
-  $('course').value = data.current;
+  $('title').textContent = data.current;
   const [lat, lng, z] = course().view;
   map.setView([lat, lng], z, { animate: false });
   if (watch === null) player.setLatLng([lat, lng]);
@@ -92,13 +106,40 @@ $('hole').onchange = () => { setMarking(false); showHole(true); };
 const step = d => { $('hole').value = (hole() - 1 + d + 18) % 18 + 1; $('hole').onchange(); };
 $('prev').onclick = () => step(-1);
 $('next').onclick = () => step(1);
-$('course').onchange = () => { data.current = $('course').value; setMarking(false); save(); loadCourse(); };
+function openCourse(name) {
+  data.current = name; save();
+  $('hole').value = 1; setMarking(false); $('home').hidden = true; loadCourse();
+}
+function showHome() {
+  if (watch !== null) stopGps();
+  setMarking(false); $('hmsg').textContent = '';
+  $('list').replaceChildren(...Object.keys(data.courses).map(name => {
+    const row = document.createElement('div'), go = document.createElement('button'),
+      info = document.createElement('small'), ren = document.createElement('button');
+    row.className = 'row';
+    info.textContent = Object.keys(data.courses[name].greens).length + ' of 18 greens marked';
+    go.append(name, info); go.onclick = () => openCourse(name);
+    ren.textContent = 'Rename'; ren.onclick = () => rename(name);
+    row.append(go, ren); row.style.marginBottom = '8px';
+    return row;
+  }));
+  $('home').hidden = false;
+}
+function rename(old) {
+  const n = (prompt('New name', old) || '').trim();
+  if (!n || n === old) return;
+  if (Object.hasOwn(data.courses, n)) return say('A course with that name already exists.');
+  data.courses = Object.fromEntries(Object.entries(data.courses).map(([k, v]) => [k === old ? n : k, v]));
+  if (data.current === old) data.current = n;
+  save(); showHome();
+}
+$('back').onclick = showHome;
 $('add').onclick = () => {
   const n = (prompt('Course name') || '').trim();
   if (!n) return;
   const c = map.getCenter();
   if (!Object.hasOwn(data.courses, n)) data.courses[n] = { greens: {}, view: [c.lat, c.lng, map.getZoom()] };
-  data.current = n; save(); loadCourse();
+  openCourse(n);
 };
 $('find').onclick = async () => {
   if (!$('q').value.trim()) return;
@@ -150,13 +191,14 @@ async function cloud(method) {
     if (!r.ok) return say(out.error);
     try { localStorage.setItem(KEY + '-code', code); } catch {}
     if (method === 'PUT') return say('Saved to cloud.');
-    data = out.data; save(); setMarking(false); loadCourse();
+    data = out.data; save(); setMarking(false); loadCourse(); if (!$('home').hidden) showHome();
     say('Loaded the copy saved ' + new Date(out.saved_at).toLocaleString());
   } catch { say('Could not reach the server.'); }
 }
 $('csave').onclick = () => { if (confirm('Replace the cloud copy with the greens on this device?')) cloud('PUT'); };
-$('cload').onclick = () => { if (confirm('Replace the greens on this device with the cloud copy?')) cloud('GET'); };
+$('hload').onclick = $('cload').onclick = () => { if (confirm('Replace the greens on this device with the cloud copy?')) cloud('GET'); };
 loadCourse();
+showHome();
 </script>
 </body>
 </html>
