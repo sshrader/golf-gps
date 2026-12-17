@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Golf GPS test</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+html,body{margin:0;height:100%;font-family:system-ui,sans-serif}
+body{display:flex;flex-direction:column;height:100dvh}
+#map{flex:1}
+.bar{display:flex;gap:6px;padding:8px;flex-wrap:wrap;justify-content:center;background:#14532d;color:#fff}
+button,select,input{font-size:16px;padding:8px;border-radius:6px;border:0;background:#fff;color:#111}
+button.on{background:#facc15}
+#dist{width:100%;text-align:center;font-size:40px;font-weight:700}
+#msg{width:100%;text-align:center;font-size:13px}
+.pin{width:18px;height:18px;border-radius:50%;border:3px solid #fff;background:#2563eb;box-shadow:0 0 4px #000}
+.flag{width:20px;height:20px;border-radius:50%;background:#dc2626;color:#fff;font:700 13px/20px system-ui;text-align:center;border:2px solid #fff}
+</style>
+</head>
+<body>
+<div class="bar">
+  <select id="course"></select><button id="add">New course</button>
+  <input id="q" placeholder="Find course or town" size="18"><button id="find">Search</button>
+</div>
+<div id="map"></div>
+<div class="bar">
+  <div id="dist">--</div><div id="msg"></div>
+  <button id="prev">&#9664;</button><select id="hole"></select><button id="next">&#9654;</button>
+  <button id="mark">Mark green</button><button id="gps">Use my GPS</button>
+  <button id="exp">Export</button><button id="imp">Import</button>
+</div>
+<script>
+const $ = id => document.getElementById(id), KEY = 'golfgps';
+let data = { current: 'My course', courses: { 'My course': { greens: {}, view: [41.88, -87.63, 12] } } };
+try { data = JSON.parse(localStorage.getItem(KEY)) || data; } catch {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch {} };
+const course = () => data.courses[data.current];
+const hole = () => +$('hole').value;
+const say = t => $('msg').textContent = t;
+
+const map = L.map('map');
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+  { maxZoom: 20, maxNativeZoom: 19, attribution: 'Imagery &copy; Esri and contributors' }).addTo(map);
+const icon = (cls, text = '') => L.divIcon({ className: '', html: `<div class="${cls}">${text}</div>`, iconSize: [24, 24], iconAnchor: [12, 12] });
+const player = L.marker([0, 0], { draggable: true, icon: icon('pin') });
+const line = L.polyline([], { color: '#facc15', weight: 3 }).addTo(map);
+let flag, marking = false, watch = null;
+
+function update() {
+  const g = course().greens[hole()];
+  if (!g) { line.setLatLngs([]); $('dist').textContent = '--'; return; }
+  const p = player.getLatLng();
+  line.setLatLngs([p, g]);
+  $('dist').textContent = Math.round(map.distance(p, g) * 1.09361) + ' yd';
+}
+function showHole(pan) {
+  if (flag) flag.remove();
+  flag = null;
+  const g = course().greens[hole()];
+  if (g) {
+    flag = L.marker(g, { draggable: true, icon: icon('flag', hole()) }).addTo(map);
+    flag.on('drag', () => { course().greens[hole()] = flag.getLatLng(); save(); update(); });
+    if (pan) map.panTo(g);
+  }
+  say(g ? 'Drag the blue pin to test. Drag the flag to fix it.' : 'No green yet: tap "Mark green", then tap the green.');
+  update();
+}
+function loadCourse() {
+  $('course').replaceChildren(...Object.keys(data.courses).map(n => new Option(n, n)));
+  $('course').value = data.current;
+  const [lat, lng, z] = course().view;
+  map.setView([lat, lng], z, { animate: false });
+  if (watch === null) player.setLatLng([lat, lng]);
+  player.addTo(map);
+  showHole(true);
+}
+function setMarking(v) { marking = v; $('mark').classList.toggle('on', v); }
+
+for (let i = 1; i <= 18; i++) $('hole').add(new Option('Hole ' + i, i));
+player.on('drag', update);
+map.on('click', e => {
+  if (!marking) { if (watch === null) { player.setLatLng(e.latlng); update(); } return; }
+  course().greens[hole()] = e.latlng;
+  setMarking(false); save(); showHole(false);
+});
+map.on('moveend', () => { const c = map.getCenter(); course().view = [c.lat, c.lng, map.getZoom()]; save(); });
+$('mark').onclick = () => { setMarking(!marking); if (marking) say('Tap the center of the green for hole ' + hole()); };
+$('hole').onchange = () => { setMarking(false); showHole(true); };
+const step = d => { $('hole').value = (hole() - 1 + d + 18) % 18 + 1; $('hole').onchange(); };
+$('prev').onclick = () => step(-1);
+$('next').onclick = () => step(1);
+$('course').onchange = () => { data.current = $('course').value; setMarking(false); save(); loadCourse(); };
+$('add').onclick = () => {
+  const n = (prompt('Course name') || '').trim();
+  if (!n) return;
+  const c = map.getCenter();
+  if (!Object.hasOwn(data.courses, n)) data.courses[n] = { greens: {}, view: [c.lat, c.lng, map.getZoom()] };
+  data.current = n; save(); loadCourse();
+};
+$('find').onclick = async () => {
+  if (!$('q').value.trim()) return;
+  try {
+    const r = await (await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent($('q').value))).json();
+    if (!r.length) return say('Not found. Try adding the town or state.');
+    map.setView([+r[0].lat, +r[0].lon], 16);
+    if (watch === null) { player.setLatLng([+r[0].lat, +r[0].lon]); update(); }
+  } catch { say('Search failed. Pan the map instead.'); }
+};
+function stopGps() {
+  navigator.geolocation.clearWatch(watch); watch = null;
+  $('gps').classList.remove('on'); player.dragging.enable();
+}
+$('gps').onclick = () => {
+  if (watch !== null) { stopGps(); return say('GPS off. Drag the pin.'); }
+  if (!navigator.geolocation) return say('No GPS available in this browser.');
+  $('gps').classList.add('on'); player.dragging.disable(); say('Waiting for GPS...');
+  let first = true;
+  watch = navigator.geolocation.watchPosition(pos => {
+    player.setLatLng([pos.coords.latitude, pos.coords.longitude]);
+    if (first) { map.panTo(player.getLatLng()); first = false; }
+    say('GPS accuracy about ' + Math.round(pos.coords.accuracy * 1.09361) + ' yd');
+    update();
+  }, err => { say('GPS error: ' + err.message); if (err.code === 1) stopGps(); },
+  { enableHighAccuracy: true, maximumAge: 2000 });
+};
+$('exp').onclick = () => prompt('Copy this backup text', JSON.stringify(data));
+$('imp').onclick = () => {
+  const t = prompt('Paste backup text');
+  if (!t) return;
+  try {
+    const d = JSON.parse(t);
+    if (!d.courses[d.current].view) throw 0;
+    data = d; save(); loadCourse();
+  } catch { say('That backup text is not valid.'); }
+};
+loadCourse();
+</script>
+</body>
+</html>
