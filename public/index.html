@@ -61,6 +61,16 @@ button.on{outline:3px solid #fff}
 .row button small{font:400 13px system-ui,sans-serif;color:#5b6b60;margin-top:2px}
 .row button:not(:first-child){padding:8px 10px;font-size:13px}
 #warn{background:var(--gold)}
+#club{width:100%;text-align:center;font:700 20px Georgia,serif;color:var(--gold)}
+#club:empty{display:none}
+#clubs{position:fixed;inset:0;z-index:3000;overflow:auto;background:var(--deep);color:var(--cream);padding:max(16px,env(safe-area-inset-top)) 16px 24px}
+#clubs[hidden]{display:none}
+#clubs>*{max-width:420px;margin:0 auto 8px}
+#clubs h2{font:700 26px Georgia,serif;text-align:center}
+#clubs label{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#clubs input[type=number]{width:90px;min-height:40px}
+#clubs input[type=checkbox]{width:24px;min-height:24px}
+#clubs .actions{display:flex;gap:8px;justify-content:center;margin-top:16px}
 </style>
 </head>
 <body>
@@ -76,10 +86,17 @@ button.on{outline:3px solid #fff}
   <div id="hmsg" style="text-align:center"></div>
 </div>
 <div id="map"></div>
+<div id="clubs" hidden>
+  <h2>My clubs</h2>
+  <label>Suggest a club<input type="checkbox" id="suggest"></label>
+  <p>Your usual distance in yards. Leave a club blank if you don't carry it.</p>
+  <div id="clublist"></div>
+  <div class="actions"><button id="cdone">Save</button><button id="creset">Use averages</button><button id="ccancel">Cancel</button></div>
+</div>
 <div class="bar">
-  <div id="dist">--</div><div id="warn" hidden></div><div id="msg"></div>
+  <div id="dist">--</div><div id="club"></div><div id="warn" hidden></div><div id="msg"></div>
   <button id="prev">&#9664;</button><select id="hole"></select><button id="next">&#9654;</button>
-  <button class="admin" id="mark">Mark green</button><button id="gps">Use my GPS</button>
+  <button class="admin" id="mark">Mark green</button><button id="gps">Use my GPS</button><button id="myclubs">My clubs</button>
   <button class="admin" id="csave">Save to cloud</button><button class="admin" id="cload">Load from cloud</button>
   <button class="admin" id="exp">Export</button><button class="admin" id="imp">Import</button>
 </div>
@@ -102,6 +119,41 @@ function label(name) {
   img.onerror = () => img.replaceWith(name);
   return img;
 }
+// Club suggestion. Distances are rough averages for a male amateur, editable per device.
+const CLUBS = [['Driver', 220], ['3 wood', 200], ['5 wood', 185], ['4 iron', 170], ['5 iron', 160], ['6 iron', 150],
+  ['7 iron', 140], ['8 iron', 130], ['9 iron', 120], ['Pitching wedge', 105], ['Gap wedge', 90], ['Sand wedge', 75], ['Lob wedge', 60]];
+let bag = { on: true, yards: Object.fromEntries(CLUBS) };
+try { const b = JSON.parse(localStorage.getItem(KEY + '-clubs')); if (b?.yards) bag = b; } catch {}
+function suggest(yards) {
+  const clubs = CLUBS.map(([name]) => [name, +bag.yards[name]]).filter(c => c[1] > 0);
+  const fairway = clubs.filter(c => c[0] !== 'Driver').sort((a, b) => b[1] - a[1]);
+  if (!fairway.length) return '';
+  const longest = fairway[0], shortest = fairway.at(-1), driver = clubs.find(c => c[0] === 'Driver');
+  if (yards > longest[1] + 10) return 'Lay up: ' + longest[0] + (driver ? ' (Driver off the tee)' : '');
+  if (yards < shortest[1] - 10) return 'Short shot: chip or putt';
+  return 'Try: ' + fairway.reduce((best, c) => Math.abs(c[1] - yards) < Math.abs(best[1] - yards) ? c : best)[0];
+}
+function showClub() {
+  const yards = parseInt($('dist').textContent, 10); // NaN while there is no usable distance
+  $('club').textContent = bag.on && Number.isFinite(yards) ? suggest(yards) : '';
+}
+function fillClubs(yards) {
+  $('clublist').replaceChildren(...CLUBS.map(([name]) => {
+    const label = document.createElement('label'), input = document.createElement('input');
+    input.type = 'number'; input.inputMode = 'numeric'; input.min = 0; input.max = 400;
+    input.value = yards[name] || ''; input.dataset.club = name;
+    label.style.marginBottom = '6px'; label.append(name, input);
+    return label;
+  }));
+}
+$('myclubs').onclick = () => { $('suggest').checked = bag.on; fillClubs(bag.yards); $('clubs').hidden = false; };
+$('creset').onclick = () => fillClubs(Object.fromEntries(CLUBS));
+$('ccancel').onclick = () => { $('clubs').hidden = true; };
+$('cdone').onclick = () => {
+  bag = { on: $('suggest').checked, yards: Object.fromEntries([...$('clublist').querySelectorAll('input')].map(i => [i.dataset.club, +i.value || 0])) };
+  try { localStorage.setItem(KEY + '-clubs', JSON.stringify(bag)); } catch {}
+  $('clubs').hidden = true; update();
+};
 const say = t => $('msg').textContent = $('hmsg').textContent = t;
 
 const map = L.map('map');
@@ -126,6 +178,7 @@ function checkAccuracy() {
 function update() {
   drawDistance();
   checkAccuracy();
+  showClub();
 }
 function drawDistance() {
   const g = course().greens[hole()];
