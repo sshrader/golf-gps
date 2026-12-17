@@ -36,7 +36,7 @@ button.on{background:#facc15}
 <div id="home">
   <h1>Courses</h1>
   <div id="list"></div>
-  <div class="actions"><button id="add">+ New course</button><button id="hload">Load from cloud</button></div>
+  <div class="actions"><button id="add">+ New course</button><button id="hsave">Save to cloud</button><button id="hload">Load from cloud</button></div>
   <div id="hmsg" style="text-align:center"></div>
 </div>
 <div id="map"></div>
@@ -120,7 +120,9 @@ function showHome() {
     info.textContent = Object.keys(data.courses[name].greens).length + ' of 18 greens marked';
     go.append(name, info); go.onclick = () => openCourse(name);
     ren.textContent = 'Rename'; ren.onclick = () => rename(name);
-    row.append(go, ren); row.style.marginBottom = '8px';
+    const del = document.createElement('button');
+    del.textContent = 'Delete'; del.onclick = () => remove(name);
+    row.append(go, ren, del); row.style.marginBottom = '8px';
     return row;
   }));
   $('home').hidden = false;
@@ -132,6 +134,16 @@ function rename(old) {
   data.courses = Object.fromEntries(Object.entries(data.courses).map(([k, v]) => [k === old ? n : k, v]));
   if (data.current === old) data.current = n;
   save(); showHome();
+}
+function remove(name) {
+  const names = Object.keys(data.courses);
+  if (names.length === 1) return say('This is your only course. Add another one first, or rename this one.');
+  const count = Object.keys(data.courses[name].greens).length;
+  if (!confirm('Delete "' + name + '" and its ' + count + ' marked greens?')) return;
+  delete data.courses[name];
+  if (data.current === name) data.current = names.find(n => n !== name);
+  save(); loadCourse(); showHome();
+  say('Deleted. Tap "Save to cloud" to update the cloud copy.');
 }
 $('back').onclick = showHome;
 $('add').onclick = () => {
@@ -195,7 +207,7 @@ async function cloud(method) {
     say('Loaded the copy saved ' + new Date(out.saved_at).toLocaleString());
   } catch { say('Could not reach the server.'); }
 }
-$('csave').onclick = () => { if (confirm('Replace the cloud copy with the greens on this device?')) cloud('PUT'); };
+$('hsave').onclick = $('csave').onclick = () => { if (confirm('Replace the cloud copy with the greens on this device?')) cloud('PUT'); };
 $('hload').onclick = $('cload').onclick = () => { if (confirm('Replace the greens on this device with the cloud copy?')) cloud('GET'); };
 loadCourse();
 showHome();
