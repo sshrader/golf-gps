@@ -19,6 +19,8 @@ button.on{background:#facc15}
 .flag{width:20px;height:20px;border-radius:50%;background:#dc2626;color:#fff;font:700 13px/20px system-ui;text-align:center;border:2px solid #fff}
 #home{position:fixed;inset:0;z-index:2000;background:#14532d;color:#fff;overflow:auto;padding:max(16px,env(safe-area-inset-top)) 16px 24px}
 #home[hidden]{display:none}
+#home::before{content:"";position:fixed;inset:0;opacity:.14;pointer-events:none;
+  background:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%20200%20200%22%3E%3Ccircle%20cx%3D%22100%22%20cy%3D%22100%22%20r%3D%2296%22%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-width%3D%226%22/%3E%3Cellipse%20cx%3D%22100%22%20cy%3D%22148%22%20rx%3D%2266%22%20ry%3D%2217%22%20fill%3D%22%23fff%22/%3E%3Cellipse%20cx%3D%2288%22%20cy%3D%22147%22%20rx%3D%2212%22%20ry%3D%224.5%22%20fill%3D%22%2314532d%22/%3E%3Cpath%20d%3D%22M88%20147V36%22%20stroke%3D%22%23fff%22%20stroke-width%3D%226%22%20stroke-linecap%3D%22round%22/%3E%3Cpath%20d%3D%22M91%2038L146%2056L91%2076Z%22%20fill%3D%22%23fff%22/%3E%3Ccircle%20cx%3D%22134%22%20cy%3D%22137%22%20r%3D%2213%22%20fill%3D%22%23fff%22%20stroke%3D%22%2314532d%22%20stroke-width%3D%224%22/%3E%3C/svg%3E") center 65%/min(80vw,380px) no-repeat}
 #home>*{max-width:480px;margin:0 auto 10px}
 #home h1{font-size:28px;text-align:center}
 .row{display:flex;gap:6px}
@@ -26,7 +28,7 @@ button.on{background:#facc15}
 .row small{display:block;font-size:13px;color:#555}
 #home .actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin-top:20px}
 #title{align-self:center;font-weight:700}
-body.player .admin{display:none}
+body.player .admin{display:none!important}
 #published h2{font-size:18px;text-align:center}
 </style>
 </head>
