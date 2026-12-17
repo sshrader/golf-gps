@@ -32,6 +32,8 @@ body.player .admin{display:none!important}
 #published h2{font-size:18px;text-align:center}
 #warn{width:100%;background:#facc15;color:#111;border-radius:6px;padding:8px;font-size:14px;text-align:center}
 #warn[hidden]{display:none}
+.row button img{display:block;width:100%;max-width:240px;margin:0 auto}
+#title img{display:block;height:40px;background:#fff;border-radius:6px;padding:4px 8px}
 </style>
 </head>
 <body>
@@ -63,6 +65,16 @@ if (ADMIN) try { data = JSON.parse(localStorage.getItem(KEY)) || data; } catch {
 const save = () => { if (ADMIN) try { localStorage.setItem(KEY, JSON.stringify(data)); } catch {} };
 const course = () => data.courses[data.current];
 const hole = () => +$('hole').value;
+// Courses with their own logo, matched by name.
+const LOGOS = [[/big\s*sugar/i, '/logos/big-sugar.png']];
+function label(name) {
+  const logo = LOGOS.find(([match]) => match.test(name));
+  if (!logo) return document.createTextNode(name);
+  const img = document.createElement('img');
+  img.src = logo[1]; img.alt = name;
+  img.onerror = () => img.replaceWith(name);
+  return img;
+}
 const say = t => $('msg').textContent = $('hmsg').textContent = t;
 
 const map = L.map('map');
@@ -109,7 +121,7 @@ function showHole(pan) {
   update();
 }
 function loadCourse() {
-  $('title').textContent = data.current;
+  $('title').replaceChildren(label(data.current));
   const [lat, lng, z] = course().view;
   map.setView([lat, lng], z, { animate: false });
   if (watch === null) player.setLatLng([lat, lng]);
@@ -143,7 +155,7 @@ function showHome() {
       info = document.createElement('small'), ren = document.createElement('button');
     row.className = 'row';
     info.textContent = Object.keys(data.courses[name].greens).length + ' of 18 greens marked';
-    go.append(name, info); go.onclick = () => openCourse(name);
+    go.append(label(name), info); go.onclick = () => openCourse(name);
     ren.textContent = 'Rename'; ren.onclick = () => rename(name);
     const del = document.createElement('button');
     del.textContent = 'Delete'; del.onclick = () => remove(name);
@@ -307,10 +319,12 @@ async function showPlayerHome() {
   $('list').replaceChildren(...list.map(c => {
     const row = document.createElement('div');
     row.className = 'row'; row.style.marginBottom = '8px';
-    row.append(button(c.name, () => {
+    const go = button('', () => {
       data = { current: c.name, courses: { [c.name]: c } };
       $('hole').value = 1; $('home').hidden = true; loadCourse();
-    }));
+    });
+    go.append(label(c.name));
+    row.append(go);
     return row;
   }));
 }

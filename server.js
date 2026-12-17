@@ -85,6 +85,10 @@ http.createServer((req, res) => {
   if (handler) {
     return handler(req, res).catch(e => { console.error(e.message); send(res, 500, { error: 'Server error.' }); });
   }
+  if (req.url === '/logos/big-sugar.png') {
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=3600' });
+    return fs.createReadStream(path.join(__dirname, 'public', 'logos', 'big-sugar.png')).pipe(res);
+  }
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
   fs.createReadStream(page).pipe(res);
 }).listen(process.env.PORT || 3000, '0.0.0.0');
