@@ -34,6 +34,33 @@ body.player .admin{display:none!important}
 #warn[hidden]{display:none}
 .row button img{display:block;width:100%;max-width:240px;margin:0 auto}
 #title img{display:block;height:40px;background:#fff;border-radius:6px;padding:4px 8px}
+
+/* Theme */
+#home>*{position:relative;z-index:1}
+:root{--deep:#0b2a1c;--green:#14532d;--cream:#f7f3e8;--gold:#d9b56a;--ink:#17261d}
+body{background:var(--deep);color:var(--ink)}
+button,select,input{min-height:44px;padding:8px 14px;border-radius:12px;background:var(--cream);color:var(--ink);font-weight:600;box-shadow:0 2px 6px #0004}
+input{font-weight:400}
+button{cursor:pointer;transition:transform .1s,filter .1s}
+button:active{transform:scale(.96);filter:brightness(.92)}
+button.on,#gps{background:linear-gradient(180deg,#eccf8b,var(--gold))}
+button.on{outline:3px solid #fff}
+.bar{background:linear-gradient(180deg,var(--green),var(--deep));padding:10px;gap:8px}
+.bar:first-child{padding-top:max(10px,env(safe-area-inset-top));border-bottom:2px solid var(--gold)}
+.bar:last-of-type{border-top:2px solid var(--gold);padding-bottom:max(12px,env(safe-area-inset-bottom))}
+#dist{font:700 60px/1.05 Georgia,serif;color:var(--cream);font-variant-numeric:tabular-nums;text-shadow:0 2px 8px #0006}
+#msg{color:#cfe0d3}
+#title{font:700 20px Georgia,serif;color:var(--cream)}
+#home{background:radial-gradient(120% 80% at 50% 0,#1f6b41 0,var(--green) 45%,var(--deep) 100%)}
+#home h1{font:700 34px Georgia,serif;color:var(--cream);letter-spacing:.04em;margin-top:8px}
+#home h1::after{content:"";display:block;width:64px;height:3px;margin:8px auto 14px;border-radius:2px;background:var(--gold)}
+#published h2{font:700 18px Georgia,serif;color:var(--gold)}
+.row{gap:8px}
+#home .row{margin-bottom:12px!important}
+.row button:first-child{border-radius:16px;border-left:6px solid var(--gold);min-height:64px;font:700 20px Georgia,serif;box-shadow:0 6px 16px #0005}
+.row button small{font:400 13px system-ui,sans-serif;color:#5b6b60;margin-top:2px}
+.row button:not(:first-child){padding:8px 10px;font-size:13px}
+#warn{background:var(--gold)}
 </style>
 </head>
 <body>
