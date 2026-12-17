@@ -30,6 +30,8 @@ button.on{background:#facc15}
 #title{align-self:center;font-weight:700}
 body.player .admin{display:none!important}
 #published h2{font-size:18px;text-align:center}
+#warn{width:100%;background:#facc15;color:#111;border-radius:6px;padding:8px;font-size:14px;text-align:center}
+#warn[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -46,7 +48,7 @@ body.player .admin{display:none!important}
 </div>
 <div id="map"></div>
 <div class="bar">
-  <div id="dist">--</div><div id="msg"></div>
+  <div id="dist">--</div><div id="warn" hidden></div><div id="msg"></div>
   <button id="prev">&#9664;</button><select id="hole"></select><button id="next">&#9654;</button>
   <button class="admin" id="mark">Mark green</button><button id="gps">Use my GPS</button>
   <button class="admin" id="csave">Save to cloud</button><button class="admin" id="cload">Load from cloud</button>
@@ -69,9 +71,24 @@ L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/
 const icon = (cls, text = '') => L.divIcon({ className: '', html: `<div class="${cls}">${text}</div>`, iconSize: [24, 24], iconAnchor: [12, 12] });
 const player = L.marker([0, 0], { draggable: true, icon: icon('pin') });
 const line = L.polyline([], { color: '#facc15', weight: 3 }).addTo(map);
-let flag, marking = false, watch = null;
+let flag, marking = false, watch = null, accuracy = 0; // yards; 0 while GPS is off
+
+// Over 200 yd is useless for a yardage, so hide it; over 25 yd, warn.
+function checkAccuracy() {
+  const bad = watch !== null && accuracy > 25;
+  $('warn').hidden = !bad;
+  if (!bad) return;
+  $('warn').textContent = accuracy > 200
+    ? 'Location is too rough for a yardage. On iPhone: Settings > Privacy & Security > Location Services > Safari Websites, turn on Precise Location.'
+    : 'Weak GPS: the yardage could be off by about ' + accuracy + ' yd. Wait a moment in the open.';
+  if (accuracy > 200) $('dist').textContent = '--';
+}
 
 function update() {
+  drawDistance();
+  checkAccuracy();
+}
+function drawDistance() {
   const g = course().greens[hole()];
   if (!g) { line.setLatLngs([]); $('dist').textContent = '--'; return; }
   const p = player.getLatLng();
@@ -174,7 +191,7 @@ $('find').onclick = async () => {
   } catch { say('Search failed. Pan the map instead.'); }
 };
 function stopGps() {
-  navigator.geolocation.clearWatch(watch); watch = null;
+  navigator.geolocation.clearWatch(watch); watch = null; accuracy = 0; update();
   $('gps').classList.remove('on'); player.dragging.enable();
 }
 $('gps').onclick = () => {
@@ -185,7 +202,8 @@ $('gps').onclick = () => {
   watch = navigator.geolocation.watchPosition(pos => {
     player.setLatLng([pos.coords.latitude, pos.coords.longitude]);
     if (first) { map.panTo(player.getLatLng()); first = false; }
-    say('GPS accuracy about ' + Math.round(pos.coords.accuracy * 1.09361) + ' yd');
+    accuracy = Math.round(pos.coords.accuracy * 1.09361);
+    say('GPS accuracy about ' + accuracy + ' yd');
     update();
   }, err => { say('GPS error: ' + err.message); if (err.code === 1) stopGps(); },
   { enableHighAccuracy: true, maximumAge: 2000 });
