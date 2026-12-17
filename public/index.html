@@ -72,6 +72,12 @@ button.on{outline:3px solid #fff}
 #clubs input[type=checkbox]{width:24px;min-height:24px}
 #clubs .actions{display:flex;gap:8px;justify-content:center;margin-top:16px}
 #map.placing .leaflet-marker-icon{pointer-events:none!important}
+/* Keep the admin controls small so there is room to draw. */
+body:not(.player) .bar{padding:6px;gap:5px}
+body:not(.player) .bar button,body:not(.player) .bar select,body:not(.player) .bar input{min-height:36px;padding:5px 9px;font-size:14px;border-radius:9px}
+body:not(.player) #dist{font-size:34px}
+body:not(.player) #club{font-size:15px}
+#map{min-height:0}
 </style>
 </head>
 <body>
@@ -98,7 +104,7 @@ button.on{outline:3px solid #fff}
 <div class="bar">
   <div id="dist">--</div><div id="club"></div><div id="warn" hidden></div><div id="msg"></div>
   <button id="prev">&#9664;</button><select id="hole"></select><button id="next">&#9654;</button>
-  <button class="admin" id="mark">Mark green</button><button class="admin" id="draw">Draw hole</button><button class="admin" id="undo" hidden>Undo</button><button id="gps">Use my GPS</button><button id="myclubs">My clubs</button>
+  <button class="admin" id="mark">Mark green</button><button class="admin" id="draw">Draw hole</button><button class="admin" id="bound">Draw boundary</button><button class="admin" id="undo" hidden>Undo</button><button id="gps">Use my GPS</button><button id="myclubs">My clubs</button>
   <button class="admin" id="csave">Save to cloud</button><button class="admin" id="cload">Load from cloud</button>
   <button class="admin" id="exp">Export</button><button class="admin" id="imp">Import</button>
 </div>
@@ -216,7 +222,12 @@ function planShot(p, pts, green) {
     const corner = between(p, rest[1]);
     if (corner > 60 && corner < club[1]) club = usable.find(c => c[1] <= corner + 10) || usable.at(-1);
   }
-  const target = pointAt(p, rest, club[1]);
+  let target = pointAt(p, rest, club[1]);
+  if (!staysInside(p, target)) {
+    club = usable.slice(usable.indexOf(club) + 1).find(c => staysInside(p, pointAt(p, rest, c[1])));
+    if (!club) return { text: 'No layup stays inside the boundary. Check the map.' };
+    target = pointAt(p, rest, club[1]);
+  }
   return { target, text: 'Hit ' + club[0] + ', about ' + Math.round(between(p, target)) + ' yd. That leaves ' +
     Math.round(between(target, path.at(-1))) + '.' };
 }
@@ -248,6 +259,40 @@ $('mode').onclick = () => {
   showMode();
 };
 showMode();
+// Hole boundaries: outline on the map, automatic hole switching, and keeping layups inside.
+function inside(p, poly) {
+  if (!poly || poly.length < 3) return false;
+  let hit = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a.lat > p.lat) !== (b.lat > p.lat) && p.lng < (b.lng - a.lng) * (p.lat - a.lat) / (b.lat - a.lat) + a.lng) hit = !hit;
+  }
+  return hit;
+}
+const outline = L.polygon([], { color: '#facc15', weight: 2, fillOpacity: .06, interactive: false });
+function showBoundary() {
+  const edge = course().bounds?.[hole()] || [];
+  outline.remove();
+  if (edge.length > 1) outline.setLatLngs(edge).addTo(map);
+}
+// Switch only on entering a different hole, so browsing holes by hand isn't undone.
+let entered = '';
+function followHole(p) {
+  if (marking || drawing) return;
+  const found = Object.entries(course().bounds || {}).filter(([, poly]) => inside(p, poly)).map(([h]) => +h);
+  if (!found.length || found.includes(hole())) { if (found.length) entered = data.current + ':' + hole(); return; }
+  if (found.length > 1 || entered === data.current + ':' + found[0]) return;
+  entered = data.current + ':' + found[0];
+  $('hole').value = found[0];
+  showHole(watch === null ? false : true);
+}
+// A shot is fine if it lands inside, and (when played from inside) doesn't cut across the edge.
+function staysInside(p, target) {
+  const edge = course().bounds?.[hole()];
+  if (!edge || edge.length < 3) return true;
+  if (!inside(target, edge)) return false;
+  return !inside(p, edge) || [.2, .4, .6, .8].every(t => inside(lerp(p, target, t), edge));
+}
 const say = t => $('msg').textContent = $('hmsg').textContent = t;
 
 const map = L.map('map');
@@ -270,6 +315,7 @@ function checkAccuracy() {
 }
 
 function update() {
+  showBoundary();
   drawDistance();
   checkAccuracy();
   showClub();
@@ -291,10 +337,11 @@ function showHole(pan) {
     flag.on('drag', () => { course().greens[hole()] = flag.getLatLng(); save(); update(); });
     if (pan) map.panTo(g);
   }
-  const tee = course().paths?.[hole()]?.[0];
-  if (pan && tee && watch === null) {
-    player.setLatLng(tee);
-    map.fitBounds(L.latLngBounds(course().paths[hole()].concat(g || [])), { padding: [30, 30], maxZoom: 18, animate: false });
+  const tee = course().paths?.[hole()]?.[0], edge = course().bounds?.[hole()] || [];
+  const shape = edge.concat(course().paths?.[hole()] || []);
+  if (pan && shape.length) {
+    if (watch === null) player.setLatLng(tee || edge[0]);
+    map.fitBounds(L.latLngBounds(shape.concat(g || [])), { padding: [30, 30], maxZoom: 18, animate: false });
   }
   say(!ADMIN ? (g ? 'Tap "Use my GPS" on the course.' : 'This green has not been set up yet.')
     : g ? 'Drag the blue pin to test. Drag the flag to fix it.' : 'No green yet: tap "Mark green", then tap the green.');
@@ -310,9 +357,11 @@ function loadCourse() {
 }
 const placing = () => $('map').classList.toggle('placing', marking || drawing); // taps go through the pins
 function setMarking(v) { marking = v; $('mark').classList.toggle('on', v); if (v) setDrawing(false); placing(); }
-function setDrawing(v) {
+function setDrawing(v) { // false, 'paths' (fairway) or 'bounds' (outline)
   drawing = v;
-  $('draw').classList.toggle('on', v); $('draw').textContent = v ? 'Done' : 'Draw hole';
+  for (const [id, mode, text] of [['draw', 'paths', 'Draw hole'], ['bound', 'bounds', 'Draw boundary']]) {
+    $(id).classList.toggle('on', v === mode); $(id).textContent = v === mode ? 'Done' : text;
+  }
   $('undo').hidden = !v;
   if (v) setMarking(false);
   placing();
@@ -320,11 +369,13 @@ function setDrawing(v) {
 
 for (let i = 1; i <= 18; i++) $('hole').add(new Option('Hole ' + i, i));
 player.on('drag', update);
+player.on('dragend', () => followHole(player.getLatLng()));
+new ResizeObserver(() => map.invalidateSize({ animate: false })).observe($('map'));
 map.on('click', e => {
   if (drawing) {
-    const paths = course().paths ||= {};
-    if (fresh) { paths[hole()] = []; fresh = false; }
-    if (paths[hole()].length < 30) paths[hole()].push({ lat: e.latlng.lat, lng: e.latlng.lng });
+    const shapes = course()[drawing] ||= {};
+    if (fresh) { shapes[hole()] = []; fresh = false; }
+    if (shapes[hole()].length < (drawing === 'paths' ? 30 : 60)) shapes[hole()].push({ lat: e.latlng.lat, lng: e.latlng.lng });
     save(); update(); return;
   }
   if (!marking) { if (watch === null) { player.setLatLng(e.latlng); update(); } return; }
@@ -334,14 +385,16 @@ map.on('click', e => {
 map.on('moveend', () => { const c = map.getCenter(); course().view = [c.lat, c.lng, map.getZoom()]; save(); });
 $('mark').onclick = () => { setMarking(!marking); if (marking) say('Tap the center of the green for hole ' + hole()); };
 $('hole').onchange = () => { setMarking(false); setDrawing(false); showHole(true); };
-$('draw').onclick = () => {
-  setDrawing(!drawing);
-  if (drawing) { fresh = true; say('Tap the tee, then points along the fairway to the green. Then tap "Done".'); }
+function toggleDraw(mode, help) {
+  setDrawing(drawing === mode ? false : mode);
+  if (drawing) { fresh = true; say(help); }
   else showHole(false);
   update();
-};
+}
+$('draw').onclick = () => toggleDraw('paths', 'Tap the tee, then points along the fairway to the green. Then tap "Done".');
+$('bound').onclick = () => toggleDraw('bounds', 'Tap points around the edge of the hole, in order. Then tap "Done".');
 $('undo').onclick = () => {
-  const pts = course().paths?.[hole()];
+  const pts = course()[drawing]?.[hole()];
   if (!pts || fresh) return;
   pts.pop(); save(); update();
 };
@@ -422,6 +475,7 @@ $('gps').onclick = () => {
     accuracy = Math.round(pos.coords.accuracy * 1.09361);
     say('GPS accuracy about ' + accuracy + ' yd');
     update();
+    if (accuracy <= 25) followHole(player.getLatLng());
   }, err => { say('GPS error: ' + err.message); if (err.code === 1) stopGps(); },
   { enableHighAccuracy: true, maximumAge: 2000 });
 };
@@ -481,7 +535,7 @@ async function publish(name) {
   if (!confirm('Publish "' + name + '" so all players can see it?')) return;
   c.id ||= Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   save();
-  if (await change('PUT', { id: c.id, name, greens: c.greens, view: c.view, paths: c.paths })) {
+  if (await change('PUT', { id: c.id, name, greens: c.greens, view: c.view, paths: c.paths, bounds: c.bounds })) {
     say('Published "' + name + '".'); showPublished();
   }
 }
